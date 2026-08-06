@@ -1,0 +1,5 @@
+^.*\.Rproj$
+^\.Rproj\.user$
+^standalone$
+^docs$
+^build_tables\.R$

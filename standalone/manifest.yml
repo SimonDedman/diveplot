@@ -1,0 +1,855 @@
+# Manifest of the standalone diveplot functions.
+#
+# One entry per exported function in standalone/. Consumed by build_tables.R to
+# generate docs/diveplot_script_matrix.xlsx and docs/dependency_table.md.
+#
+# Fields:
+#   name             function name
+#   file             filename within standalone/
+#   original         the pipeline script it was extracted from
+#   stage            step number in the pipeline README (script_order.R)
+#   chain_in         the .Rds file the original read, as shipped
+#   chain_out        the .Rds file the original wrote, as shipped
+#   granularity      "high-frequency record" (one row per ~2 min tag sample),
+#                    "daily summary" (one row per fish-day), or "either"
+#   returns          omitted means "same rows, columns added"
+#   inputs           columns the function requires
+#   optional_inputs  columns that enable extra behaviour but are not required
+#   outputs          columns the function produces
+#   packages         R packages needed
+#   external_data    non-tabular data the function needs, or "none"
+#   upstream         original scripts that must run first
+#   after            functions that must run first for reasons other than a
+#                    named column, chiefly granularity: a function that works on
+#                    the daily frame cannot run before the daily frame exists
+#   notes            anything surprising
+
+functions:
+
+  - name: flagDeadSensor
+    file: flagDeadSensor.R
+    original: R/DeadSensor.R
+    stage: 1.5
+    chain_in: per-fish extracted .Rds
+    chain_out: per-fish extracted .Rds
+    granularity: high-frequency record
+    inputs: [Date]
+    optional_inputs: [fishID, DateTimeUTCmin5, Depth.m., IntTemp.C., ExtTemp.C., Lt]
+    outputs: [DepthDead, DepthDateFirst, DepthDateLast, IntTempDead, IntTempDateLast,
+              ExtTempDead, ExtTempDateLast, LightDead, LightDateLast, OutsideGoodWindow]
+    packages: []
+    external_data: >-
+      none required; the optional priorDates argument accepts the
+      tblfgprocessingstatus date_last_* fields from the TOPP database
+    upstream: [MolaFoldersExtractLoop]
+    notes: >-
+      Each of the four sensor channels is nullable, so only Date is strictly
+      required. Two bugs fixed: the original's light-flatline test was a silent
+      no-op because it subset on DateNight, a column whose construction was
+      commented out, and is replaced by a working test that condemns every day
+      whose daytime light range falls to or below lightDayRangeDead
+      (legacyLightFlatline = TRUE restores the no-op); and the
+      external-temperature dead-code search used
+      first(c(which(mean == 3), which(mean == 3.2))), which prefers the first 3
+      over an earlier 3.2, so the order the dead codes are listed in decided the
+      death date, and now takes the earliest matching day
+      (legacyDeadCodeOrder = TRUE restores it). The velocity calculations
+      embedded in this script were pulled out to addVelocities.
+
+  - name: addVelocities
+    file: addVelocities.R
+    original: R/DeadSensor.R
+    stage: 1.5
+    chain_in: per-fish extracted .Rds
+    chain_out: per-fish extracted .Rds
+    granularity: high-frequency record
+    inputs: [DateTimeUTCmin5, Depth.m.]
+    optional_inputs: [fishID, IntTemp.C., ExtTemp.C., Lt]
+    outputs: [ExcessTemp.C., VertVelo, TempVelo, LtVelo]
+    packages: []
+    external_data: none
+    upstream: [MolaFoldersExtractLoop]
+    notes: >-
+      Not a script of its own: this is the "ExcessTemp VV TV LV calcs" block
+      that lived inside DeadSensor.R, split out because VertVelo is consumed by
+      summariseDayNight, addForageDive, and the diel statistics, so without it
+      nothing in the rebuilt pipeline produces vertical velocity. The multi-row
+      VVbug depth-spike block is deliberately not carried over: it was hand-tuned
+      per deployment and does not generalise.
+
+  - name: addBathymetry
+    file: addBathymetry.R
+    original: R/NAtlanticBathy.R
+    stage: 8
+    chain_in: AllDailies_Daynightstats.Rds
+    chain_out: AllDailies_Bathy.Rds
+    granularity: either
+    inputs: [lat, lon]
+    optional_inputs: []
+    outputs: [OceanDepth, Shelf]
+    packages: []
+    external_data: GEBCO gridded bathymetry (z matrix plus lon and lat vectors)
+    upstream: [MolaExtractedLoadLoop, DiveInterpolateLoop]
+    notes: >-
+      Original looked up one row at a time under pbapply with a parallel cluster;
+      rewritten as a vectorised nearest-cell lookup via findInterval, so no
+      cluster is needed. Land hits (positive elevation from geolocation error)
+      are floored to 0 m, as in the original, controllable via zeroLand.
+
+  - name: addLunarPhase
+    file: addLunarPhase.R
+    original: R/LunarAppend.R
+    stage: 8.5
+    chain_in: AllDailies_Bathy.Rds
+    chain_out: AllDailies_Lunar.Rds
+    granularity: either
+    inputs: [Date]
+    optional_inputs: []
+    outputs: [LunarPhase]
+    packages: [lunar]
+    external_data: none
+    upstream: []
+    notes: >-
+      Depends only on a date column, so despite sitting at step 8 of the shipped
+      chain it has no real upstream dependency and can run at any point.
+
+  - name: addTransitMetrics
+    file: addTransitMetrics.R
+    original: R/diveClassify1transit.R
+    stage: 15
+    chain_in: AllDailies_Eddy.Rds
+    chain_out: AllDailies_Transit.Rds
+    granularity: daily summary
+    inputs: [fishID, Date, lat, lon]
+    optional_inputs: [age]
+    outputs: [li5day, StepLengthKm, StepLengthBL, TurnAngleRelDeg, TurnAngleAzimDeg, FishLengthCm]
+    packages: [amt, sf, RcppRoll]
+    external_data: none
+    upstream: [MolaExtractedLoadLoop, DiveInterpolateLoop]
+    after: [summariseDayNight]
+    notes: >-
+      Runs on the daily frame, so it cannot precede summariseDayNight even
+      though none of the columns it names are produced there.
+      The HourFloor / DepthRangeHr / Hrs50mLesDepRange block listed for this step
+      in script_order.R was already commented out in the shipped version, so it
+      is not carried over. TropFishR::VBGF replaced by the von Bertalanffy
+      equation inline, dropping that dependency; parameters are arguments.
+
+  - name: liRolling
+    file: liRolling.R
+    original: liRolling.R (source()d from Dropbox by diveClassify1transit)
+    stage: 15
+    chain_in: "-"
+    chain_out: "-"
+    granularity: daily summary
+    returns: numeric vector, one linearity index per row
+    inputs: [lon, lat]
+    optional_inputs: []
+    outputs: [li5day]
+    packages: [sf, RcppRoll]
+    external_data: none
+    upstream: [MolaExtractedLoadLoop, DiveInterpolateLoop]
+    notes: >-
+      Helper for addTransitMetrics. Bug fixed: the original summed roll step
+      distances but measured net displacement across only roll positions
+      (roll - 1 steps), so the denominator included one step from outside the
+      window and the linearity index was biased low. The denominator now sums
+      exactly the steps the numerator spans; legacyWindow = TRUE restores the
+      original for reproducing published runs.
+
+  - name: addSolarTimes
+    file: addSolarTimes.R
+    original: R/diveClassify8spike.R
+    stage: 13
+    chain_in: per-fish 4_latlonage_interpol .Rds
+    chain_out: per-fish 5_dawnSpike .Rds
+    granularity: high-frequency record
+    inputs: [Date, DateTimeUTCmin5, lat, lon]
+    optional_inputs: [fishID]
+    outputs: [dawn, sunrise, sunset, dusk, daylength, isday]
+    packages: [suncalc]
+    external_data: none
+    upstream: [DeadSensor, "SSM lat/lon/age interpolation (DiveInterpolateLoop, not in R/)"]
+    notes: >-
+      The original wrote the five daily values onto only the first row of each
+      day, leaving roughly 720 NAs per day on a 2-minutely record, so that is
+      the default (fillDaily = "first") with "all" offered as the sane
+      alternative. The externally sourced daylength.R helper is inlined as a
+      single vectorised suncalc::getSunlightTimes() call, and lutz is dropped
+      since the time zone is now an argument.
+
+  - name: addSpikeDive
+    file: addSpikeDive.R
+    original: R/diveClassify8spike.R
+    stage: 13
+    chain_in: per-fish 4_latlonage_interpol .Rds
+    chain_out: per-fish 5_dawnSpike .Rds
+    granularity: high-frequency record
+    inputs: [Date, DateTimeUTCmin5, Depth.m., Lt, dawn, dusk]
+    optional_inputs: [fishID]
+    outputs: [DawnSpike, DuskSpike, SpikeDives]
+    packages: []
+    external_data: none
+    upstream: [diveClassify8spike, DeadSensor, "SSM lat/lon/age interpolation (DiveInterpolateLoop, not in R/)"]
+    notes: >-
+      Latent bug found and fixed. The original's dawn/dusk search window,
+      abs((DateTimeUTCmin5 - dawn) / 60) < 60, assumes the POSIXct subtraction
+      returns seconds, but difftime picks its units from the smallest absolute
+      difference in the vector, so whenever no record falls within a minute of
+      dawn (exactly the duty-cycled gap the length(...) == 0 guards exist for)
+      the units become minutes and the 60-minute window silently widens to the
+      whole day. This version works in explicit seconds, so it differs from the
+      original only in that pathological case. Note also that the Date, Index,
+      and VertVelo columns listed for this step in script_order.R are inherited
+      from upstream, not produced here.
+
+  - name: summariseDayNight
+    file: summariseDayNight.R
+    original: R/Daynightstats.R
+    stage: 7.5
+    chain_in: per-fish 12_TransitDive_append .Rds
+    chain_out: AllDailies_Daynightstats.Rds
+    granularity: high-frequency record
+    returns: new daily data frame, one row per fish-day
+    inputs: [fishID, Date, Depth.m.]
+    optional_inputs: [DateTimeUTCmin5, isday, Lt, IntTemp.C., ExtTemp.C., ExcessTemp.C.,
+                      VertVelo, TempVelo, mean_sst_gl, ild_depth_gl, ild_temp_gl,
+                      ild_dive_cnt_desc_gl, lat, lon, age, dawn, sunrise, sunset, dusk,
+                      daylength, DawnSpike, DuskSpike, SpikeDives, DO2]
+    outputs: [MinDepth24h, MeanDepth24h, MaxDepth24h, NaPctDepth24h, Hrs50mLesDepRange,
+              MeanLt24h, NaPctLt24h, MaxITemp24h, MeanITemp24h, MinITemp24h, RangeITemp24h,
+              NaPctITemp24h, MaxETemp24h, MeanETemp24h, MeanETemp24hU1M, MeanETemp24hU2M,
+              MinETemp24h, NaPctETemp24h, MaxXsTemp24h, MeanXsTemp24h, MinXsTemp24h,
+              MeanVV24h, MaxVV24h, MeanTV24h, MaxTV24h, SurfFreq24h, MinSST24h, MeanSST24h,
+              MaxSST24h, MeanILD24h, MeanILDtemp24h, ild_dive_cnt_desc_gl_midnight,
+              ild_dive_cnt_desc_gl_Sum, MeanDepthNight, MeanDepthDay, MaxDepthNight,
+              MaxDepthDay, NaPctDepthNight, NaPctDepthDay, MeanLtNight, MeanLtDay,
+              NaPctLtNight, NaPctLtDay, MinITempNight, MinITempDay, RangeITempNight,
+              RangeITempDay, NaPctITempNight, NaPctITempDay, MeanETempNight, MeanETempDay,
+              MeanETempU2MNight, MeanETempU2MDay, MinETempNight, MinETempDay,
+              NaPctETempNight, NaPctETempDay, MeanVVNight, MeanVVDay, MaxVVNight, MaxVVDay,
+              MeanTVNight, MeanTVDay, MaxTVNight, MaxTVDay, SurfFreqNight, SurfFreqDay]
+    packages: [data.table]
+    external_data: none
+    upstream: [DeadSensor, diveClassify8spike, "DO2Append (not in R/)", "ILDtableJoinLoop (not in R/)"]
+    after: [addVelocities, addSolarTimes, addSpikeDive]
+    notes: >-
+      The pivot of the whole pipeline: this is the step that collapses the
+      2-minutely record to one row per fish-day, so it alone returns a new data
+      frame rather than the input with columns added. Named summariseDayNight
+      rather than addDayNightStats for that reason. Columns passed through
+      unchanged (lat, lon, age, dawn, sunrise, sunset, dusk, daylength,
+      DawnSpike, DuskSpike, SpikeDives, DO2) reappear in the output. Two bugs
+      fixed: the day/night MinITemp* and MinETemp* columns were computed with
+      mean(), not min(), so MinETempDay equalled MeanETempDay exactly, and now
+      hold true minima (legacyMinTemp = TRUE restores it); and an hour of all-NA
+      depths ranged to -Inf, which passed the <= 50 m test and inflated
+      Hrs50mLesDepRange, and now returns NA so the count drops it
+      (legacyEmptyHourRange = TRUE restores it).
+
+  - name: addPathCluster
+    file: addPathCluster.R
+    original: R/p7_analysis_suppl_BL.r
+    stage: 15b
+    chain_in: AllDailies_Transit.Rds
+    chain_out: AllDailies_KMeans.Rds
+    granularity: daily summary
+    inputs: [fishID, StepLengthBL, TurnAngleRelDeg]
+    optional_inputs: []
+    outputs: [kmeans2cluster, kmeansBinary]
+    packages: [stats, graphics]
+    external_data: none
+    upstream: [diveClassify1transit]
+    notes: >-
+      Absorbs step 15c (KMeansResultsAppendLoop): clusters are written back onto
+      the source rows by index, so no join is left to the user. The original
+      computed the gap statistic for k = 1:4 on every fish and then discarded it,
+      hard-coding kmeans(x, 2), so k = 2 remains the default and k = NULL newly
+      applies the selection rule. It clusters StepLengthBL / 500, not
+      StepLengthKm; that hand-tuned divisor is exposed as stepScale, because
+      unstandardised k-means is scale-sensitive. The published run used
+      nstart = 1 with set.seed() commented out and so is not reproducible; seed
+      and nstart are now arguments, defaulting to the original behaviour.
+
+  - name: gapStatistic
+    file: gapStatistic.R
+    original: R/p7_analysis_suppl_BL.r
+    stage: 15b
+    chain_in: "-"
+    chain_out: "-"
+    granularity: either
+    returns: list of gap statistics and the chosen k
+    inputs: []
+    optional_inputs: []
+    outputs: []
+    packages: [stats]
+    external_data: none
+    upstream: [diveClassify1transit]
+    notes: >-
+      Helper for addPathCluster. Port of van Moorter's index.Gap.modif
+      restricted to the k-means / pc / centroids path, so clusterSim and its rgl
+      system dependency are no longer needed. Bug fixed: the original weighted
+      reference cluster dispersion by n - 1 on the first bootstrap replicate but
+      by n thereafter, and now uses n - 1 throughout, matching the weight used
+      for the observed Wk0 (legacyGapWkB = TRUE restores it). The "cannot
+      allocate vector of size 513 Gb"
+      error annotated in the original is explained: a cluster holding exactly one
+      row drops to a vector, var() returns a scalar, and diag(scalar) builds an
+      identity matrix of that many rows.
+
+  - name: addDielStats
+    file: addDielStats.R
+    original: R/diveClassify7diel.R
+    stage: 14
+    chain_in: AllDailies_KMeans.Rds
+    chain_out: AllDailies_DielDive.Rds
+    granularity: daily summary
+    inputs: [MeanDepthDay, MeanDepthNight]
+    optional_inputs: [MeanLt24h, MeanLtDay, MeanLtNight, NaPctLtNight]
+    outputs: [DeeperDay, DayDepthO, NightDepthU, MeanLtU, DayMinusNtLtU]
+    packages: []
+    external_data: none
+    upstream: [Daynightstats]
+    notes: >-
+      The shipped copy no longer touches the 2-minutely record, so the
+      tempchange / isday / depthday_mean columns listed for this step in
+      script_order.R are stale: those moved into Daynightstats and this script
+      now consumes its daily means. The three depth criteria propagate NA
+      whereas the two light criteria are which()-assigned and so collapse NA to
+      FALSE, which is load-bearing for light-less PAT tags. DeeperDay is
+      arithmetically redundant when DayDepthO and NightDepthU both pass, flagged
+      as such in the original but kept because all three are used independently
+      as BRT explanatory variables.
+
+  - name: addDVM
+    file: addDVM.R
+    original: R/diveClassify7diel.R
+    stage: 14
+    chain_in: AllDailies_KMeans.Rds
+    chain_out: AllDailies_DielDive.Rds
+    granularity: daily summary
+    inputs: [DeeperDay, DayDepthO, NightDepthU, MeanLtU, DayMinusNtLtU]
+    optional_inputs: [NaPctLtDay, score]
+    outputs: [DielDive, DVM]
+    packages: []
+    external_data: none
+    upstream: [Daynightstats, diveClassify7diel]
+    notes: >-
+      Contrary to the note in script_order.R this step HAS gained a
+      classification (DielDive, and DVM = DielDive > 0.25), but its rules only
+      ever assign 1 and never 0: every 0 came from expert CSV tags or from a
+      gbm.auto boosted regression tree loaded from disk. The optional `score`
+      column reinstates the expert tags. Bug fixed: days meeting no criterion
+      and carrying no score were left NA, so DVM was NA rather than FALSE for
+      them, and are now set to 0 (legacyUnclassifiedNA = TRUE restores it).
+
+  - name: addUDive
+    file: addUDive.R
+    original: R/diveClassify345forageTMP.R
+    stage: 17
+    chain_in: AllDailies_DeepDive.Rds
+    chain_out: AllDailies_ForageDive.Rds
+    granularity: high-frequency record
+    inputs: [fishID, DateTimeUTCmin5, Depth.m.]
+    optional_inputs: []
+    outputs: [UdiveID, UdurMins, Umeandepth, Umidtime]
+    packages: [lubridate]
+    external_data: none
+    upstream: [MolaFoldersExtractLoop]
+    notes: >-
+      Split out of the forage classifier because run-length dive detection and
+      segmentation is a genuinely separate job, sharing only the source record.
+      The original hardcoded 15 rows = 30 minutes and lengths * 2 = minutes,
+      assuming 2-minutely data; that now comes from pollingMins (default 2, NULL
+      to estimate per animal). Bug fixed: the original's
+      floor(lastrow - lengths / 2) midpoint landed half a sample early on
+      odd-length runs, and is now the true middle sample
+      (legacyMidpoint = TRUE restores it).
+      Umidtime stays in minutes since midnight because the original converted it
+      that way for plot annotation.
+
+  - name: addForageDive
+    file: addForageDive.R
+    original: R/diveClassify345forageTMP.R
+    stage: 17
+    chain_in: AllDailies_DeepDive.Rds
+    chain_out: AllDailies_ForageDive.Rds
+    granularity: high-frequency record
+    inputs: [fishID, DateTimeUTCmin5, Date, Depth.m., ild_depth_gl, OceanDepth]
+    optional_inputs: [VertVelo]
+    outputs: [HourFloor, MeanVVHr, MaxDepthHr, MeanDepthHr, DepthDiffHr, IldHr,
+              ForageDepth, Foragehour, ForagehourA, ForagehourB, ForagehourC,
+              ForageHours, ForageHoursA, ForageHoursB, ForageHoursC,
+              ForageDepthDay, ForageDepthDiffDay]
+    packages: [data.table, lubridate, zoo]
+    external_data: none
+    upstream: [MolaFoldersExtractLoop, DeadSensor, NAtlanticBathy, "ILDtableJoinLoop (not in R/)"]
+    notes: >-
+      Classifies oscillation dive types A (about 100 m, steep thermocline), B
+      (about 300 m, thermocline to the bottom of the profile), and C (to the
+      seafloor). The repo TMP copy is much the more developed of the two
+      versions and is not a broken work in progress: it alone has the ILD
+      carry-forward, the OceanDepth join, the A/B/C criteria, and the U-dive
+      block, whereas the older non-TMP file stops at an undifferentiated
+      Foragehour. Bug fixed: the original wrote
+      abs(OceanDepth - ForageDepth > 30), putting the comparison inside abs() so
+      the seafloor-proximity test was signed rather than absolute, which
+      materially loosened type C by admitting any hour whose recorded depth
+      exceeded the gridded seafloor; abs() now wraps the difference
+      (legacyBottomBuffer = TRUE restores it). Hourly statistics are computed on an internal
+      2-minute downsample when a tag polls faster than 1.9 min, then broadcast
+      back onto every row of that hour, so the row count never changes; the
+      original downsampled the record permanently. ForagehourC deliberately
+      omits the Foragehour requirement, as in the original. The original wrote
+      per-day list-columns WhichForageHours/A/B/C holding the hours of day that
+      qualified; those are recoverable from the row-level Foragehour/A/B/C flags,
+      and divePlot reads either shape.
+
+  - name: addDeepDive
+    file: addDeepDive.R
+    original: R/diveClassify9deep.R
+    stage: 16.5
+    chain_in: AllDailies_DielDive.Rds
+    chain_out: AllDailies_DeepDive.Rds
+    granularity: daily summary
+    inputs: [MaxDepth24h]
+    optional_inputs: []
+    outputs: [DeepDive]
+    packages: []
+    external_data: none
+    upstream: [Daynightstats]
+    notes: >-
+      A single threshold on daily maximum depth (500 m). Days with NA maximum
+      depth come back 0 rather than NA, preserving the original which() logic.
+
+  - name: divePlot
+    file: divePlot.R
+    original: R/diveplot.R
+    stage: 18
+    chain_in: AllDailies_ForageDive.Rds plus the per-fish high-frequency record
+    chain_out: PNG / PDF plots
+    granularity: high-frequency record
+    returns: named list of plots, one per animal-day
+    inputs: [DateTimeUTCmin5, Depth.m.]
+    optional_inputs: [Date, fishID, age, Lt, IntTemp.C., ExtTemp.C., ExcessTemp.C.,
+                      ild_depth_gl, OceanDepth, dawn, dusk, DawnSpike, DuskSpike,
+                      lat, lon, kmeans2cluster, DVM,
+                      WhichForageHours, Foragehour,
+                      WhichForageHoursA, ForagehourA,
+                      WhichForageHoursB, ForagehourB,
+                      WhichForageHoursC, ForagehourC,
+                      Umidtime, UdurMins, Umeandepth]
+    outputs: []
+    packages: [ggplot2, scales, grid, stats, utils, data.table, patchwork, gridExtra]
+    external_data: North Atlantic basemap PNG, pre-cropped to exactly lonRange x latRange
+    upstream: [NAtlanticBathy, Daynightstats, diveClassify1transit, diveClassify345forageTMP,
+               diveClassify7diel, diveClassify8spike, "Lawson thermocline (MATLAB)"]
+    notes: >-
+      The terminal visualisation and the reason the package exists. Only
+      datetime and depth are mandatory: every other layer drops silently when
+      its column is absent or its argument is NULL, so a bare timestamp plus
+      depth frame still plots. The seven foraging and U-dive annotation
+      arguments each take a vector of candidate column names and use the first
+      one present, the original per-day list-column name first, so an archived
+      AllDailies_ForageDive.Rds draws exactly what it always drew while a frame
+      straight off addForageDive and addUDive needs no mapping.
+      Returns a named list keyed "<fishID>_<date>",
+      each element a patchwork object by default (combine = "gridExtra"
+      reproduces the original arrangeGrob gtable exactly, "none" gives the two
+      bare ggplots), and writes nothing unless savedir is set. Bug fixed: all
+      four dawn/dusk vertical lines were gated on DawnSpike being non-NA, so a
+      day with no spike classification silently lost its sunset line too, and
+      DuskSpike was never NA-checked at all. Each line is now gated on its own
+      column (legacySpikeGate = TRUE restores it). The original also declared an unused
+      labelbehaviour argument and computed IntTempVelo and Hours columns that no
+      layer draws.
+
+  - name: interpolateTrack
+    file: interpolateTrack.R
+    original: Blocklab-work/DiveInterpolateLoop.R
+    stage: 5
+    chain_in: per-fish 3_processed_track .Rds
+    chain_out: per-fish 4_latlonage_interpol .Rds
+    granularity: high-frequency record
+    inputs: [lat, lon, age]
+    optional_inputs: [fishID, DateTimeUTCmin5]
+    outputs: [lat, lon, age]
+    packages: []
+    external_data: none
+    upstream: [MolaFoldersExtractLoop, MolaExtractedLoadLoop]
+    notes: >-
+      Geolocation comes from a state-space model at roughly one position per day;
+      this fills it down onto the two-minutely record. Fills lat, lon, and age in
+      place rather than adding columns, loops over unique fishID so no
+      interpolated value crosses deployments, and never extrapolates beyond the
+      first and last known position, as the original did not. Two fixes: it now
+      interpolates against DateTimeUTCmin5 rather than row number, which only
+      matched elapsed time when sampling was perfectly regular
+      (legacyRowIndex = TRUE, or datetime = NULL, restores the original), and a
+      column with a single known value for a fish is skipped instead of erroring
+      out via a recycled NA row count.
+
+  - name: addILD
+    file: addILD.R
+    original: Blocklab-work/ILDtableJoinLoop.R
+    stage: 7
+    chain_in: per-fish 5_dawnSpike .Rds
+    chain_out: per-fish 6_GL_ILD_append .Rds
+    granularity: high-frequency record
+    inputs: [fishID, DateTimeUTCmin5, Date, Depth.m., ExtTemp.C.]
+    optional_inputs: []
+    outputs: [ild_depth_gl, ild_dive_cnt_gl, ild_dive_cnt_desc_gl, min_depth_gl,
+              max_depth_gl, mean_depth_gl, ild_temp_gl, min_temp_gl, max_temp_gl,
+              mean_temp_gl, mean_sst_gl, HourFloor]
+    packages: [lubridate]
+    external_data: >-
+      ILD (isothermal layer depth) lookup table from TOPP tblfg_diving, passed
+      in as ildTable; computed by the MATLAB in R/Lawson thermocline/
+    upstream: [connectTOPP, MolaFoldersExtractLoop, MolaExtractedLoadLoop, DiveInterpolateLoop]
+    notes: >-
+      Outputs are deliberately sparse, one value on the first record of each
+      six-hour step and NA elsewhere, because summariseDayNight sums
+      ild_dive_cnt_desc_gl over the day while addForageDive and divePlot carry it
+      forward themselves; broadcast = TRUE fills every row but breaks that sum.
+      Bug fixed: the original built its join only inside all(!is.na(datetime)),
+      so a table with daily-only rows left jointmp undefined and the fish was
+      skipped or, running sequentially, saved with the previous fish's data;
+      legacyNoDateFallback = TRUE restores that (as all-NA columns) in place of
+      the date-level fallback now used. Date, Depth.m., and ExtTemp.C. are needed
+      only for dead-sensor blanking (deadSensor = FALSE drops them), and ildTz
+      repairs the original's America/New_York parsing of a fixed UTC-5 clock.
+
+  - name: addDO2
+    file: addDO2.R
+    original: Blocklab-work/DO2Append.R
+    stage: 10
+    chain_in: per-fish 6_GL_ILD_append .Rds
+    chain_out: per-fish 7_DO2_append .Rds
+    granularity: either
+    inputs: [DateTimeUTCmin5, lat, lon]
+    optional_inputs: [Depth.m.]
+    outputs: [DO2]
+    packages: []
+    external_data: >-
+      World Ocean Atlas monthly dissolved-oxygen climatology, long format
+      (Month, Latitude, Longitude, depbin, DO2)
+    upstream: [MolaFoldersExtractLoop, MolaExtractedLoadLoop, DiveInterpolateLoop]
+    notes: >-
+      Dissolved oxygen is depth-resolved, so unlike the other environmental
+      appends it is looked up per record rather than per day. Bug fixed: the
+      original binned latitude and longitude with findInterval(), which floors to
+      the cell at or below the position and so biased every lookup up to a full
+      cell south and west, while binning depth to the nearest bin; nearest is now
+      used on all axes, with legacyFloorLatLon = TRUE restoring the old binning.
+      Positions off the product's edge returned index 0 in the original, silently
+      dropping elements and shortening the binned column, and now return NA; the
+      parSapply cluster and the left_join are replaced by vectorised index
+      lookups, so the row count cannot change.
+
+  - name: addDistToShore
+    file: addDistToShore.R
+    original: Blocklab-work/DistToShoreAppend.R
+    stage: 9
+    chain_in: AllDailies_Lunar.Rds
+    chain_out: AllDailies_DST.Rds
+    granularity: either
+    inputs: [lat, lon]
+    optional_inputs: []
+    outputs: [DistanceToShoreKm]
+    packages: [terra, raster, sf]
+    external_data: >-
+      a distance-to-coast raster (the original's 0.5 degree DST_NAtl_05Deg.tif)
+      or, alternatively, an sf/sfc coastline geometry
+    upstream: [MolaExtractedLoadLoop, DiveInterpolateLoop]
+    notes: >-
+      Only one of terra, raster, or sf is needed, whichever matches the class of
+      the coast argument; the sf path measures exact geodesic distance to the
+      coastline rather than the raster's cell-quantised distance. Bug fixed: the
+      original chose rows by sorting descending on latitude and taking everything
+      above match(NA, lat) - 1, which errors outright when no latitude is missing
+      and passed rows with a latitude but no longitude to the extractor. Row
+      selection is now !is.na(lat) & !is.na(lon), with no legacy argument offered
+      because the old behaviour was a crash, not a different number.
+
+  - name: addSSH
+    file: addSSH.R
+    original: Blocklab-work/SSHappend.R
+    stage: 11.5
+    chain_in: AllDailies (in-memory, no readRDS)
+    chain_out: AllDailies (in-memory) plus SSH_DataAdded.csv
+    granularity: either
+    inputs: [Date, lat, lon]
+    optional_inputs: []
+    outputs: [ssh_adt, ssh_sla]
+    packages: []
+    external_data: >-
+      CMEMS DUACS L4 sea-level product: adt and sla as lon x lat x time arrays
+      plus their axis vectors, or the same in long format
+    upstream: [MolaExtractedLoadLoop, DiveInterpolateLoop]
+    notes: >-
+      ssh_adt is absolute dynamic topography (sea surface height above the
+      geoid) and ssh_sla is sea level anomaly against the 1993-2012 mean, both
+      in metres. Almost the whole original was download orchestration: one
+      motuclient command line per row written to a CSV for hand-pasting into a
+      terminal, one degenerate single-cell NetCDF downloaded per row, then
+      reopened one at a time. This takes a local product as an argument and does
+      the lookup only. The 1993-2020 multi-year versus near-real-time split is
+      gone, since rows before 1993 fell into neither branch and vanished from the
+      rbind; call addSSH() once per product instead. Dates default to an exact-day
+      match (maxDaysDiff = 0) so a gap in the series cannot be filled silently
+      from a neighbouring day.
+
+  - name: gridLookup
+    file: gridLookup.R
+    original: Blocklab-work/DO2Append.R and SSHappend.R
+    stage: 10
+    chain_in: "-"
+    chain_out: "-"
+    granularity: either
+    returns: numeric vector of looked-up values, one per row
+    inputs: []
+    optional_inputs: []
+    outputs: []
+    packages: []
+    external_data: any regular N-axis grid, as an array plus axis vectors or in long format
+    upstream: []
+    notes: >-
+      Shared helper for addDO2 and addSSH, which are the same nearest-node
+      lookup into a regular grid differing only in their axes (month, latitude,
+      longitude, and depth versus longitude, latitude, and date). Handles both
+      array and long-table products, per-axis tolerances, and the legacy floor
+      snapping. addDistToShore deliberately does not use it: its external data is
+      a georeferenced raster or coastline whose CRS, extent, and resolution must
+      be honoured by terra, raster, or sf rather than reduced to bare axis vectors.
+
+  - name: addChlorophyll
+    file: addChlorophyll.R
+    original: Blocklab-work/ChlAppend.R
+    stage: 11
+    chain_in: AllDailies_DST.Rds
+    chain_out: AllDailies_ChlA.Rds
+    granularity: either
+    inputs: [lat, lon, Date]
+    optional_inputs: [fishID]
+    outputs: [ChlA]
+    packages: []
+    external_data: >-
+      8-day satellite chlorophyll-a composite (mg m^-3, OCI algorithm) passed in
+      as an array, a terra SpatRaster, or a cached lookup table; the optional
+      ERDDAP fetch needs rerddap and rerddapXtracto
+    upstream: [MolaExtractedLoadLoop, DiveInterpolateLoop, DistToShoreAppend]
+    notes: >-
+      Network access is opt-in. The product is an argument, and fetch = TRUE
+      only fills rows still NA, over unique longitude-latitude-date triples,
+      chunked and retried via retries/retryWait/chunkSize rather than the
+      original's brute-force loop, warning and leaving NA instead of erroring.
+      Two bugs fixed: the ERDDAP latitude-bounds test was applied only to the
+      post-2003 subset so pre-2003 rows could be sent out of range
+      (legacyBounds), and the final dataset had no upper date bound so dates past
+      its coverage were sent to the server, the crash annotated at the top of the
+      original (legacyNoEndBound, now clipped to the advertised coverage).
+      Separately, the unconditional rerddap::cache_delete_all() wipe of the
+      user's cache is now behind clearCache, and carryForward (default 0, off)
+      implements the original's commented-out na.locf gap fill.
+
+  - name: addEddy
+    file: addEddy.R
+    original: Blocklab-work/EddyAppendAVISO3_LongFiles.R
+    stage: 12
+    chain_in: AllDailies_ChlA.Rds
+    chain_out: AllDailies_Eddy.Rds
+    granularity: daily summary
+    inputs: [lat, lon, Date]
+    optional_inputs: [fishID]
+    outputs: [eddy_speed, eddy_track, eddy_cyclonicAmp, EdCentroidDist, EdCentroidDistProp, EddySpeedAmp]
+    packages: [sf]
+    external_data: >-
+      AVISO/CMEMS mesoscale eddy trajectory atlas (META3.x): cyclonic and
+      anticyclonic observation tables with contour and radial speed-profile
+      list columns
+    upstream: [MolaExtractedLoadLoop, DiveInterpolateLoop]
+    after: [summariseDayNight]
+    notes: >-
+      Matches each animal position against the catalogue of mesoscale ocean
+      eddies and records which eddy it is in and where within it. Of the three
+      versions in the code dump, EddyAppendAVISO3_LongFiles.R was chosen: it is
+      the newest and a strict superset of EddyAppendAVISO3.R, which it supersedes
+      by fixing a polarity sign inversion (the older file negated anticyclonic
+      rather than cyclonic amplitude) and a transposed contour (latitude built
+      into the first column), and by adding date chunking, fill-value contour
+      rejection, and longitude wrapping. EddyAppend.R is the older AVISO2
+      buffered-circle method entirely. Two further bugs fixed: fish matching
+      exactly one eddy-day were silently dropped by an if (nrow(x) > 1) vctrs
+      workaround (legacySingleMatchSkip restores it), and EdCentroidDist was
+      measured to the convex-hull centroid while the radial profile was built
+      from the catalogue centre (legacyHullCentroid restores it).
+      EdCentroidDistProp is new.
+
+  - name: addSpawnDive
+    file: addSpawnDive.R
+    original: Blocklab-work/diveClassify2spawn.R
+    stage: 16
+    chain_in: AllDailies_HIFSDA_StocknamesSS.Rds
+    chain_out: SpawningNow/SpawnProb_Preds.Rds
+    granularity: daily summary
+    inputs: [Month, RangeITempNight, MaxSST24h, MinITempNight, FishLengthCm, kmeansBinary,
+             StepLengthKm, li5day, MaxDepth24h, SurfFreqNight, ild_dive_cnt_desc_gl_Sum, ForageHours]
+    optional_inputs: [Date, SpawnProb]
+    outputs: [MonthAtoA, RangeITempNightU, SSTO, MinITempNightO, FishLengthO, kmeansResident,
+              StepLengthU, li5dayU, DepthU, SurfFreqNightO, ild_dive_cnt_desc_gl_SumO,
+              ForageHoursO, SpawnScore, SpawnCriteriaN, SpawnDive]
+    packages: []
+    external_data: none
+    upstream: [Daynightstats, diveClassify1transit, KMeansResultsAppendLoop,
+               diveClassify345forage, StockClassify, ILDtableJoinLoop]
+    notes: >-
+      All seven Daily* columns listed for this step in script_order.R were
+      redundant, being the same computations summariseDayNight already produces
+      as MaxDepth24h, MeanDepth24h, RangeITemp24h, MinITemp24h, MinETemp24h,
+      MeanILD24h, and MeanILDtemp24h, so this collects only the twelve criteria,
+      the score, and the verdict, and consumes FishLengthCm from
+      addTransitMetrics rather than recomputing it. Bug fixed: the original's
+      length(which(x)) counted a missing input as a failed criterion,
+      systematically rejecting days with sensor or track gaps, so SpawnCriteriaN
+      now records how many criteria were testable and the verdict is a proportion
+      of them; legacyNaAsFail = TRUE restores SpawnScore >= spawnScoreMin on the
+      raw count.
+
+  - name: addStock
+    file: addStock.R
+    original: Blocklab-work/StockClassify.R
+    stage: 20
+    chain_in: AllDailies_HIFSDA.Rds
+    chain_out: AllDailies_HIFSDA_Stocknames.Rds (…StocknamesSS.Rds with slopeSea = TRUE)
+    granularity: either
+    inputs: [fishID, Date, lat, lon, age]
+    optional_inputs: [Stock, spawn_location]
+    outputs: [AgeYears, Month, Year, MarineArea, MarineAreaThisYear, MarineZone, Stock,
+              TagLocation, seriesname, spawn_location, spawner]
+    packages: [sf]
+    external_data: >-
+      marine-area polygons as an sf object or named list of sf (IHO Gulf of
+      Mexico, Mediterranean past Tarifa, Slope Sea, Gulf of St Lawrence);
+      optionally plain data frames of recovery and pop-up positions, deployment
+      seriesnames, and curated spawning records, formerly the TOPP Postgres
+      tables tblfgarchivalrecovery, tblfgsatrecovery, tblabft_deploy_rec_all,
+      and tblfgprocessingstatus
+    upstream: [MolaExtractedLoadLoop, DiveInterpolateLoop, Daynightstats]
+    notes: >-
+      Assigns each fish-day to a spawning stock and marine zone by spatial
+      overlap of the track with defined areas, and flags spawning. Polygons are
+      the areas argument and every database pull is an optional data frame, with
+      TagLocation and seriesname otherwise decoded from fishID, whose third
+      underscore field is a two-letter tagging-location code plus two-digit year
+      (CA is irreducibly Canada or Cartagena); per-fish expert reclassifications
+      moved to a manualStock argument. StockClassifySS became the slopeSea
+      argument (default TRUE) rather than a second function, since its six lines
+      only overwrite the Stock column this function has just built, using the
+      spawn_location this function has just built. Bugs fixed:
+      MarineAreaThisYear keyed on Stock, which is constant within a fish, so it
+      merely restated !is.na(Stock), and now keys on MarineArea per calendar year
+      (legacyMarineAreaThisYear = TRUE restores it); spawner was TRUE/NA rather
+      than the documented TRUE/FALSE (legacySpawnerNA = TRUE restores it); the
+      row-duplicating left_join for MarineArea became per-row precedence with no
+      legacy option, since row count is the contract; and the spawn-date parser
+      now also accepts "DATE to DATE" and unspaced "DATE-DATE", the original's
+      own unfixed TODO. The script_order.R output list is stale: MarineArea also
+      takes "SS", MarineZone also takes "GSL", and step 21 additionally wrote an
+      undocumented DataType (the last character of fishID), left out here as tag
+      provenance rather than stock.
+
+  - name: addHIFSDA
+    file: addHIFSDA.R
+    original: Blocklab-work/HIF_SDA_process.R
+    stage: 19
+    chain_in: per-fish 7_DO2_append .Rds
+    chain_out: per-fish 12_HIFSDA .Rds, merged to AllDailies_HIFSDA.Rds
+    granularity: high-frequency record
+    inputs: [fishID, DateTimeUTCmin5, Date, IntTemp.C.]
+    optional_inputs: []
+    outputs: [ITempVelo, ITempVeloSm, HrMeanITempVeloSm, SdaID, SdaStartTime,
+              SdaDurMins, SdaPeakItemp, SdaPeakItempTime]
+    packages: [lubridate, RcppRoll, stats]
+    external_data: >-
+      none. Note the six HIF columns listed for this step in script_order.R
+      (total_hif_area, mean_hif_duration,
+      mean_max_thermal_increment_during_hif, mean_thermal_excess, centered_sst,
+      centered_light) are never computed by it: they are an external Bayesian
+      HIF/kcal product read from HIF_all_joined.csv and left-joined by id and
+      Date
+    upstream: [MolaFoldersExtractLoop]
+    notes: >-
+      SDA is specific dynamic action: after a tuna eats, its visceral
+      temperature rises above the resting baseline, so a temperature excursion
+      is a detectable feeding event. Detects those events by run-length-encoding
+      a 30-minute trailing mean of visceral temperature velocity. Split three
+      ways because the script does three separable jobs; addSDAMetrics
+      summarises each event and day, addTbMin estimates the resting baseline.
+      Two bugs fixed: legacyRollWindow restores the original's sizing of that
+      smoother from the first 30 minutes of the record, which gives a zero-width
+      window on a duty-cycled start and silently skews every reported duration,
+      and legacyPeakNA restores its max() without na.rm, which returned an NA
+      peak temperature whenever a single sample was missing between one event
+      and the next while still reporting a valid peak time.
+
+  - name: addSDAMetrics
+    file: addSDAMetrics.R
+    original: Blocklab-work/HIF_SDA_process.R
+    stage: 19
+    chain_in: per-fish 7_DO2_append .Rds
+    chain_out: per-fish 12_HIFSDA .Rds, merged to AllDailies_HIFSDA.Rds
+    granularity: high-frequency record
+    inputs: [fishID, DateTimeUTCmin5, Date, Depth.m., VertVelo, SdaID, SdaStartTime,
+             SdaPeakItempTime, HrMeanITempVeloSm]
+    optional_inputs: [ild_depth_gl, SdaPeakItemp, SdaDurMins]
+    outputs: [surface_dive_cnt_sd, ild_dive_cnt_desc_sd, SdaNDives, SdaNDivesILD,
+              SdaMeanVV, SdaForageDur, SdaMeanDep, SdaForageDep, SdaDepBinU2,
+              SdaDepBin2_5, SdaDepBin5_10, SdaDepBin10_25, SdaDepBin25_50,
+              SdaDepBin50_100, SdaDepBin100_250, SdaDepBin250_500, SdaDepBinO500,
+              SdaNDivesDay, SdaNDivesILDDay, SdaMeanVVDay, SdaForageDurDay,
+              SdaMeanDepDay, SdaForageDepDay, SdaDepBinU2Day, SdaDepBin2_5Day,
+              SdaDepBin5_10Day, SdaDepBin10_25Day, SdaDepBin25_50Day,
+              SdaDepBin50_100Day, SdaDepBin100_250Day, SdaDepBin250_500Day,
+              SdaDepBinO500Day, SdaPeakItempDay, SdaDurMinsDay]
+    packages: [zoo, stats]
+    external_data: none
+    upstream: [MolaFoldersExtractLoop, DeadSensor, ILDtableJoinLoop, HIF_SDA_process]
+    notes: >-
+      The second half of the script: the per-event foraging window and the
+      per-day aggregation, split off because detection shares only the source
+      record with it. Per-event values sit on that event's rows under the
+      original names and the daily aggregates carry a Day suffix, following
+      addForageDive; the SdaDepBins, SdaStartTime, and SdaPeakItempTime list
+      columns are dropped as recoverable. Three bugs fixed: surface dives were
+      counted only when ILD data existed, so a fish without the geolocation
+      product scored zero (legacySurfaceDiveGate); NA rows admitted by logical
+      subsetting turned SdaForageDur into NA (legacyNaWindow); and
+      dplyr::between() depth bins are closed at both ends, so samples at exactly
+      5, 10, 25, 50, 100, 250, or 500 m were counted twice (legacyDepthBins).
+
+  - name: addTbMin
+    file: addTbMin.R
+    original: Blocklab-work/HIF_SDA_process.R
+    stage: 19
+    chain_in: per-fish 7_DO2_append .Rds
+    chain_out: per-fish 12_HIFSDA .Rds, merged to AllDailies_HIFSDA.Rds
+    granularity: high-frequency record
+    inputs: [fishID, DateTimeUTCmin5, Date, Depth.m., IntTemp.C., isday]
+    optional_inputs: []
+    outputs: [HrMaxDepth, iTempRange, TbMin, MinItemp]
+    packages: [lubridate, stats]
+    external_data: none
+    upstream: [MolaFoldersExtractLoop, diveClassify8spike]
+    notes: >-
+      The third job of the script, kept separate because it estimates a resting
+      visceral temperature baseline rather than detecting feeding: shallow,
+      night-time, thermally flat samples, reduced day to week to month and
+      interpolated. Dead code in the original ("Don't think I use TbMin for
+      anything?!") but the only in-record estimate of the baseline that the
+      external mean_thermal_excess and
+      mean_max_thermal_increment_during_hif are measured against. Bug fixed:
+      legacyITempRangeNA restores the original's diff(range()) without na.rm,
+      alone among the script's statistics in omitting it, which disqualified
+      every hour containing a single missing internal temperature. imputeTS is
+      dropped for stats::approx, reproducing na_interpolation() including its
+      interpolation over row position rather than elapsed time.
