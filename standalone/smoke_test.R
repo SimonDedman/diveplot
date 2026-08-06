@@ -12,8 +12,9 @@
 # distinct dates, and discards the first skipFirstDays = 6, so a shorter record
 # silently produces all-NA SDA columns.
 #
-# addTransitMetrics and liRolling need amt and RcppRoll; addTransitMetrics is
-# skipped here and its outputs fabricated, so that addPathCluster can still run.
+# Functions needing an external data product (addILD, addDO2, addChlorophyll,
+# addSSH, addEddy, addDistToShore, addStock) are not exercised here, beyond
+# addBathymetry which runs against a synthetic grid.
 
 fns <- setdiff(list.files("standalone", pattern = "[.][Rr]$", full.names = TRUE),
                "standalone/smoke_test.R")          # do not source this file
@@ -89,10 +90,8 @@ if (!is.null(daily)) {
   rec <- step("addDeepDive",   addDeepDive(rec))
   rec <- step("addDielStats",  addDielStats(rec))
   rec <- step("addDVM",        addDVM(rec))
-  # addTransitMetrics needs amt, not installed here; fabricate its outputs
-  rec$StepLengthBL <- abs(rnorm(nrow(rec), 4e4, 1e4))
-  rec$TurnAngleRelDeg <- runif(nrow(rec), -180, 180)
-  rec <- step("addPathCluster", addPathCluster(rec))
+  rec <- step("addTransitMetrics", addTransitMetrics(rec))
+  rec <- step("addPathCluster",   addPathCluster(rec))
   rec <- rec2
 }
 

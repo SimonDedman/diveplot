@@ -43,8 +43,11 @@
 #'     \item{`StepLengthBL`}{The same distance in body lengths per day.}
 #'     \item{`TurnAngleRelDeg`}{Turn angle relative to the previous heading,
 #'       -180 to 180 degrees.}
-#'     \item{`TurnAngleAzimDeg`}{Absolute compass bearing of the new heading,
-#'       degrees clockwise from north.}
+#'     \item{`TurnAngleAzimDeg`}{Absolute bearing of the new heading, clockwise
+#'       from north but **signed**, -180 to 180 degrees, because the original
+#'       called [amt::direction_abs()] with `full_circle = FALSE`. Due north is
+#'       0, east 90, west -90. Add 360 to the negatives for a 0 to 360 compass
+#'       bearing.}
 #'     \item{`FishLengthCm`}{Body length back-calculated from `age`, cm.}
 #'   }
 #'   Rows with missing latitude or longitude, and the first row of each animal,
