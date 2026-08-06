@@ -176,7 +176,11 @@
 #' \strong{`spawnRecords`} — expert spawning determinations. The original used
 #' `tblfgprocessingstatus` (`fgdkey`, `spawn_location`, `spawn_dates`,
 #' `spawn_behavior`) filtered to `spawn_behavior == 1`, plus a Slope Sea
-#' spreadsheet filtered to a non-zero `Spawning Behavior Rating`. Those filters,
+#' spreadsheet filtered to a non-zero `Spawning Behavior Rating`
+#' (`2020.08.25_slope_fish_archdata_2020 Classic Spawning Behavior Exhibited.csv`,
+#' expert determinations by B. Block; an earlier revision dated 2020-05-01 also
+#' circulated, so check which one you have). That spreadsheet is not in this
+#' repository and cannot be regenerated from it. Those filters,
 #' and any reshaping of one-row-per-animal-with-three-period-columns into one
 #' row per period, are the caller's job; see the examples.
 #'

@@ -245,6 +245,34 @@ alongside `script_order.R`, which is the authoritative record of the run order
 and of the units of every column. `standalone/README.md` lists exactly which
 steps are and are not covered here.
 
+## Data the pipeline consumes but does not produce
+
+Several steps join in something computed elsewhere. Public products are
+straightforward to re-obtain; the rest are collaborators' derived outputs, and
+without them those columns cannot be regenerated from anything in this
+repository.
+
+**Public products**, each passed to its function as an argument: GEBCO
+bathymetry, World Ocean Atlas monthly dissolved oxygen and temperature,
+satellite chlorophyll-a from ERDDAP, the CMEMS DUACS sea-level product, and the
+AVISO mesoscale eddy trajectory atlas.
+
+**Derived products from collaborators or other models:**
+
+| Product | Feeds | What it is |
+|---|---|---|
+| `HIF_all_joined.csv` | the six `total_hif_area`-style HIF columns | A JAGS Bayesian HIF-to-kcal model (`HIFdiffmodel.txt`) from B. Whitlock's `hif-pbft2` repository, built for Pacific bluefin. Not in this repo or the code dump. |
+| ILD table (`tblfg_diving`) | `addILD()` | Isothermal layer depth, from the MATLAB in `R/Lawson thermocline/`. |
+| SSM track (`abft_ssm_*.csv`) | `lat`, `lon` | Fitted state-space-model positions. Nothing here fits the SSM. |
+| Block spawner ratings | `addStock()`'s `spawner`, `spawn_location` | Expert determinations by B. Block, as dated CSVs; at least two revisions circulated (2020-05-01 and 2020-08-25), so check which you have. |
+| Slope Sea spawn candidates | `diveClassify2spawn` only | Carries an expert `Barb.evaluation` column. |
+| Castleton spawner list | analysis scripts only | M. Castleton's independent spawner list. |
+| `new SS ids.csv` | `SlopeSeaPlots.R` only | A Slope Sea `toppid` list with **no provenance comment**; author unknown. |
+| TOPP Postgres tables | deployment metadata | `tblabft_deploy_rec_all` and friends. Optional arguments now. |
+
+The standalone functions take every one of these as an argument, so nothing
+reaches for a database or a hard-coded path.
+
 ## Provenance and references
 
 The pipeline was written by Simon Dedman at the Block Lab, Stanford University.

@@ -654,36 +654,45 @@ functions:
 
   - name: addEddy
     file: addEddy.R
-    original: Blocklab-work/EddyAppendAVISO3_LongFiles.R
+    original: Blocklab-work/EddyAppend.R and EddyAppendAVISO3_LongFiles.R
     stage: 12
     chain_in: AllDailies_ChlA.Rds
     chain_out: AllDailies_Eddy.Rds
     granularity: daily summary
     inputs: [lat, lon, Date]
     optional_inputs: [fishID]
-    outputs: [eddy_speed, eddy_track, eddy_cyclonicAmp, EdCentroidDist, EdCentroidDistProp, EddySpeedAmp]
-    packages: [sf]
+    outputs: [speed_average, speed_radius, track, cyclonicAmp, EdCentroidDist,
+              EdCentroidDistProp, EddySpeedAmp, eddyMethod]
+    packages: [sf, stats]
     external_data: >-
-      AVISO/CMEMS mesoscale eddy trajectory atlas (META3.x): cyclonic and
-      anticyclonic observation tables with contour and radial speed-profile
-      list columns
+      AVISO/CMEMS Mesoscale Eddy Trajectory Atlas: either the v2.0 trajectory
+      file (centre, speed_average, speed_radius, amplitude, cyclonic_type) for
+      method "v2buffer", or the META3.1exp/3.2exp files (effective contours,
+      uavg_profile, effective_contour_height, amplitude) for method "v3contour"
     upstream: [MolaExtractedLoadLoop, DiveInterpolateLoop]
     after: [summariseDayNight]
     notes: >-
       Matches each animal position against the catalogue of mesoscale ocean
-      eddies and records which eddy it is in and where within it. Of the three
-      versions in the code dump, EddyAppendAVISO3_LongFiles.R was chosen: it is
-      the newest and a strict superset of EddyAppendAVISO3.R, which it supersedes
-      by fixing a polarity sign inversion (the older file negated anticyclonic
-      rather than cyclonic amplitude) and a transposed contour (latitude built
-      into the first column), and by adding date chunking, fill-value contour
-      rejection, and longitude wrapping. EddyAppend.R is the older AVISO2
-      buffered-circle method entirely. Two further bugs fixed: fish matching
+      eddies and records which eddy it is in and where within it. A method
+      argument selects "v2buffer" (the fish's positional-error polygon
+      intersected with speed_radius circles, from EddyAppend.R) or "v3contour"
+      (the fish point against effective-contour convex hulls with radial profile
+      sampling, from EddyAppendAVISO3_LongFiles.R). Both emit the same eight
+      columns, with eddyMethod recording which ran. The default is "v2buffer"
+      because it is the only variant validated against real data and the only
+      one with a downstream consumer: v3 produced identical outputs across all
+      14 chunks, and merging it raised the NA count from 6239 to 7624 because it
+      was replacing populated v2 data with empty v3 data. v3 is the better
+      method in principle (real contours, per-point speed and SSH profiles) but
+      discards the fish positional error that v2 propagates. Units differ by
+      method: v2 speed_average is cm/s and cyclonicAmp cm, v3 m/s and metres of
+      SSH, and v3 returns NA for speed_radius. The previous v3-only column names
+      eddy_speed, eddy_track, and eddy_cyclonicAmp are now speed_average, track,
+      and cyclonicAmp. Two v3-only bugs remain fixed by default: fish matching
       exactly one eddy-day were silently dropped by an if (nrow(x) > 1) vctrs
-      workaround (legacySingleMatchSkip restores it), and EdCentroidDist was
-      measured to the convex-hull centroid while the radial profile was built
-      from the catalogue centre (legacyHullCentroid restores it).
-      EdCentroidDistProp is new.
+      workaround (legacySingleMatchSkip), and EdCentroidDist was measured to the
+      convex-hull centroid while the radial profile was built from the catalogue
+      centre (legacyHullCentroid).
 
   - name: addSpawnDive
     file: addSpawnDive.R

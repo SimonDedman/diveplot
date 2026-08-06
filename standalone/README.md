@@ -28,6 +28,13 @@ See `SPEC.md` for the full contract. In brief:
   is in the roxygen under "Corrected behaviour", in the manifest notes, and in
   the table below.
 
+"Optional" in the docs and in the input matrix means *pass `NULL` to skip that
+behaviour*, not "works if the column happens to be missing". If an argument
+names a column, that column must exist: `addSDAMetrics(rec, ild = NULL)` skips
+`SdaNDivesILD`, whereas simply omitting `ild_depth_gl` from the data frame is an
+error. `divePlot()` is the deliberate exception, dropping any layer whose column
+is absent.
+
 Two functions break the df-in/df-out rule, deliberately:
 
 - `summariseDayNight()` aggregates the 2-minutely record to one row per
@@ -38,8 +45,14 @@ Two functions break the df-in/df-out rule, deliberately:
 ## Using them
 
 ```r
-for (f in list.files("standalone", pattern = "[.]R$", full.names = TRUE)) source(f)
+fns <- setdiff(list.files("standalone", pattern = "[.]R$", full.names = TRUE),
+               "standalone/smoke_test.R")
+for (f in fns) source(f)
 ```
+
+`standalone/smoke_test.R` runs the whole chain on a synthetic two-fish,
+fourteen-day record and reports the columns each function adds. Run it with
+`Rscript standalone/smoke_test.R` after any change.
 
 `utils.R` must be sourced first if you source files individually; the loop above
 handles it since `utils.R` sorts after the `add*` files but the helpers are only

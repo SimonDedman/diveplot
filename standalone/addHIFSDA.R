@@ -113,6 +113,17 @@
 #' by `id` and `Date`. That join is file plumbing, so it is not reproduced; join
 #' the product yourself if you have it.
 #'
+#' The model itself is a JAGS fit (`HIFdiffmodel.txt`, monitoring `x_temp`,
+#' `pred_hif`, and `pred_hif_obs`) run from `Convert_HIF_area_to_kcals.R` in
+#' Whitlock's `hif-pbft2` repository, originally built for Pacific bluefin; the
+#' original pipeline kept it under
+#' `Blocklab/Code/HIF Kcal BWhitlock/hif-pbft2_Gitlab/kcal/`. Neither the model
+#' nor its inputs are in this repository or in the Blocklab code dump, so those
+#' six columns cannot be regenerated from anything here. `HIF_all_joined.csv`
+#' was itself assembled by hand from `HIF_test_with_headers.txt` and
+#' `dates_test_with_headers.txt`, joined on `tag_run`, with dates assigned by
+#' sequence.
+#'
 #' @details Rows must be in time order within each animal. Run-length encoding,
 #'   the trailing smoother, the hourly means, and the peak search all assume it,
 #'   and the peak search additionally exploits it to resolve each event's search
