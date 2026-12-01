@@ -1,4 +1,6 @@
 # diveplot
+
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24731722.svg)](https://doi.org/10.5281/zenodo.24731722)
 ggPlot dive and other (temperature, light, location, etc.) data from electronic tags on marine species
 
 Plot depth, internal and external temperature, light level, bathymetric depth at location, thermocline, animal position on map, animal residence/transit state, sunrise, sunset; and label various types of dive behaviour, adding depths for deep dives, depths and durations for U shaped dives, highlighting days of diel vertical migration (follows light to the mesopelagic). Provides one png image per ID (e.g. per tagged fish) per day.
