@@ -3,3 +3,4 @@
 ^standalone$
 ^docs$
 ^build_tables\.R$
+^CITATION\.cff$

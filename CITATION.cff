@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+type: software
+title: "diveplot: plot dive and other data from electronic tags on marine species"
+abstract: >-
+  R package to plot depth, internal and external temperature, light level, bathymetric
+  depth, thermocline, animal position, residence or transit state, and sunrise and sunset
+  from electronic tags on marine animals, and to label dive behaviours such as deep dives,
+  U-shaped dives, and diel vertical migration.
+authors:
+  - family-names: Dedman
+    given-names: Simon
+    orcid: "https://orcid.org/0000-0002-9108-972X"
+    affiliation: "Florida International University"
+repository-code: "https://github.com/SimonDedman/diveplot"
+license: GPL-3.0-or-later
+keywords:
+  - biologging
+  - electronic tags
+  - diving behaviour
+  - R
+  - marine animals
